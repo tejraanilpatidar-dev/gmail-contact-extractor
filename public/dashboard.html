@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Gmail Contact Extractor</title>
+    <link rel="stylesheet" href="styles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="container">
+        <div class="dashboard">
+            <div class="dashboard-header">
+                <h1>Contact Dashboard</h1>
+                <div class="user-info">
+                    <span id="user-name">Loading...</span>
+                    <a href="/logout" class="logout-btn">Logout</a>
+                </div>
+            </div>
+
+            <div class="controls">
+                <button id="load-contacts-btn" class="btn btn-primary">
+                    <span class="btn-icon">📋</span>
+                    Load Contacts
+                </button>
+                <button id="download-contacts-btn" class="btn btn-secondary" disabled>
+                    <span class="btn-icon">💾</span>
+                    Download CSV
+                </button>
+            </div>
+
+            <div id="loading" class="loading" style="display: none;">
+                <div class="spinner"></div>
+                <p>Loading your contacts...</p>
+            </div>
+
+            <div id="error-message" class="error-message" style="display: none;">
+                <p id="error-text"></p>
+            </div>
+
+            <div id="success-message" class="success-message" style="display: none;">
+                <p id="success-text"></p>
+            </div>
+
+            <div id="contacts-container" class="contacts-container" style="display: none;">
+                <div class="contacts-header">
+                    <h2>Your Contacts</h2>
+                    <span id="contact-count" class="contact-count">0 contacts</span>
+                </div>
+                
+                <div class="search-box">
+                    <input type="text" id="search-input" placeholder="Search contacts...">
+                </div>
+
+                <div id="contacts-list" class="contacts-list">
+                    <!-- Contacts will be loaded here -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let allContacts = [];
+        let filteredContacts = [];
+
+        // Load user info
+        async function loadUserInfo() {
+            try {
+                const response = await fetch('/api/user');
+                if (response.ok) {
+                    const user = await response.json();
+                    document.getElementById('user-name').textContent = user.name;
+                } else {
+                    throw new Error('Failed to load user info');
+                }
+            } catch (error) {
+                console.error('Error loading user info:', error);
+                showError('Failed to load user information');
+            }
+        }
+
+        // Load contacts
+        async function loadContacts() {
+            const loadingDiv = document.getElementById('loading');
+            const contactsContainer = document.getElementById('contacts-container');
+            const loadBtn = document.getElementById('load-contacts-btn');
+            const downloadBtn = document.getElementById('download-contacts-btn');
+
+            loadingDiv.style.display = 'block';
+            contactsContainer.style.display = 'none';
+            loadBtn.disabled = true;
+            hideMessages();
+
+            try {
+                const response = await fetch('/api/contacts');
+                if (response.ok) {
+                    const data = await response.json();
+                    allContacts = data.contacts;
+                    filteredContacts = [...allContacts];
+                    
+                    displayContacts();
+                    updateContactCount();
+                    contactsContainer.style.display = 'block';
+                    downloadBtn.disabled = false;
+                    showSuccess(`Successfully loaded ${allContacts.length} contacts`);
+                } else {
+                    const errorData = await response.json();
+                    throw new Error(errorData.error || 'Failed to load contacts');
+                }
+            } catch (error) {
+                console.error('Error loading contacts:', error);
+                showError(error.message);
+            } finally {
+                loadingDiv.style.display = 'none';
+                loadBtn.disabled = false;
+            }
+        }
+
+        // Display contacts
+        function displayContacts() {
+            const contactsList = document.getElementById('contacts-list');
+            contactsList.innerHTML = '';
+
+            if (filteredContacts.length === 0) {
+                contactsList.innerHTML = '<div class="no-contacts">No contacts found</div>';
+                return;
+            }
+
+            filteredContacts.forEach(contact => {
+                const contactDiv = document.createElement('div');
+                contactDiv.className = 'contact-item';
+                
+                const primaryEmail = contact.emails[0] || 'No email';
+                const primaryPhone = contact.phones[0] || 'No phone';
+                
+                contactDiv.innerHTML = `
+                    <div class="contact-info">
+                        <h3 class="contact-name">${contact.name}</h3>
+                        <div class="contact-details">
+                            <div class="contact-detail">
+                                <span class="detail-label">Email:</span>
+                                <span class="detail-value">${primaryEmail}</span>
+                            </div>
+                            <div class="contact-detail">
+                                <span class="detail-label">Phone:</span>
+                                <span class="detail-value">${primaryPhone}</span>
+                            </div>
+                            ${contact.organization ? `
+                            <div class="contact-detail">
+                                <span class="detail-label">Organization:</span>
+                                <span class="detail-value">${contact.organization}</span>
+                            </div>
+                            ` : ''}
+                        </div>
+                    </div>
+                `;
+                
+                contactsList.appendChild(contactDiv);
+            });
+        }
+
+        // Update contact count
+        function updateContactCount() {
+            const count = filteredContacts.length;
+            const total = allContacts.length;
+            document.getElementById('contact-count').textContent = 
+                `${count} of ${total} contacts`;
+        }
+
+        // Search contacts
+        function searchContacts() {
+            const searchTerm = document.getElementById('search-input').value.toLowerCase();
+            filteredContacts = allContacts.filter(contact => 
+                contact.name.toLowerCase().includes(searchTerm) ||
+                contact.emails.some(email => email.toLowerCase().includes(searchTerm)) ||
+                contact.phones.some(phone => phone.toLowerCase().includes(searchTerm)) ||
+                (contact.organization && contact.organization.toLowerCase().includes(searchTerm))
+            );
+            displayContacts();
+            updateContactCount();
+        }
+
+        // Download contacts
+        async function downloadContacts() {
+            try {
+                const response = await fetch('/api/contacts/download');
+                if (response.ok) {
+                    const blob = await response.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'gmail_contacts.csv';
+                    document.body.appendChild(a);
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                    document.body.removeChild(a);
+                    showSuccess('Contacts downloaded successfully!');
+                } else {
+                    const errorData = await response.json();
+                    throw new Error(errorData.error || 'Failed to download contacts');
+                }
+            } catch (error) {
+                console.error('Error downloading contacts:', error);
+                showError(error.message);
+            }
+        }
+
+        // Show/hide messages
+        function showError(message) {
+            const errorDiv = document.getElementById('error-message');
+            const errorText = document.getElementById('error-text');
+            errorText.textContent = message;
+            errorDiv.style.display = 'block';
+            setTimeout(() => {
+                errorDiv.style.display = 'none';
+            }, 5000);
+        }
+
+        function showSuccess(message) {
+            const successDiv = document.getElementById('success-message');
+            const successText = document.getElementById('success-text');
+            successText.textContent = message;
+            successDiv.style.display = 'block';
+            setTimeout(() => {
+                successDiv.style.display = 'none';
+            }, 3000);
+        }
+
+        function hideMessages() {
+            document.getElementById('error-message').style.display = 'none';
+            document.getElementById('success-message').style.display = 'none';
+        }
+
+        // Event listeners
+        document.getElementById('load-contacts-btn').addEventListener('click', loadContacts);
+        document.getElementById('download-contacts-btn').addEventListener('click', downloadContacts);
+        document.getElementById('search-input').addEventListener('input', searchContacts);
+
+        // Load user info on page load
+        loadUserInfo();
+    </script>
+</body>
+</html>
